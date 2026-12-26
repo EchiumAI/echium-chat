@@ -9,8 +9,12 @@ import {
 } from "../lib/utils/bedrock-knowledge-base-args";
 import { BedrockCustomBotStack } from "../lib/bedrock-custom-bot-stack";
 import { BedrockRegionResourcesStack } from "../lib/bedrock-region-resources";
+import { BedrockSharedKnowledgeBasesStack } from "../lib/bedrock-shared-knowledge-bases-stack";
 import { Analyzer } from "@cdklabs/generative-ai-cdk-constructs/lib/cdk-lib/opensearch-vectorindex";
 import { Match } from "aws-cdk-lib/assertions";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 
 describe("Bedrock Chat Stack Test", () => {
   test("Identity Provider Generation", () => {
@@ -774,5 +778,170 @@ describe("Bedrock Knowledge Base Stack", () => {
       }`,
     });
     expect(template).toBeDefined();
+  });
+});
+
+describe("Live data protection", () => {
+  const buildChatStacks = (alternateDomainName?: string) => {
+    const app = new cdk.App();
+    const regionStack = new BedrockRegionResourcesStack(
+      app,
+      "BedrockRegionResourcesStack",
+      { env: { region: "us-east-1" }, crossRegionReferences: true }
+    );
+    const chatStack = new BedrockChatStack(app, "DataProtectionStack", {
+      env: { region: "us-east-1" },
+      envName: "test",
+      envPrefix: "test-",
+      bedrockRegion: "us-east-1",
+      crossRegionReferences: true,
+      webAclId: "",
+      identityProviders: [],
+      userPoolDomainPrefix: "",
+      publishedApiAllowedIpV4AddressRanges: [""],
+      publishedApiAllowedIpV6AddressRanges: [""],
+      allowedSignUpEmailDomains: [],
+      autoJoinUserGroups: [],
+      selfSignUpEnabled: true,
+      enableIpV6: true,
+      documentBucket: regionStack.documentBucket,
+      enableRagReplicas: false,
+      enableBedrockGlobalInference: false,
+      enableBedrockCrossRegionInference: false,
+      allowedIpV4AddressRanges: [""],
+      allowedIpV6AddressRanges: [""],
+      enableLambdaSnapStart: true,
+      alternateDomainName,
+      hostedZoneId: alternateDomainName ? "Z0123456789ABCDEF" : undefined,
+      enableBotStore: true,
+      enableBotStoreReplicas: false,
+      botStoreLanguage: "en",
+      tokenValidMinutes: 60,
+    });
+    return {
+      region: Template.fromStack(regionStack),
+      chat: Template.fromStack(chatStack),
+    };
+  };
+
+  // Logical id prefixes of every resource that holds user data.
+  const USER_DATA_RESOURCES: Record<string, string[]> = {
+    "AWS::DynamoDB::Table": [
+      "DatabaseConversationTableV3",
+      "DatabaseBotTableV3",
+      "DatabaseWebsocketSessionTable",
+      "DatabaseSubscriptionTableV1",
+    ],
+    "AWS::S3::Bucket": [
+      "LargeMessageBucket",
+      "FrontendDownloadsBucket",
+      "UsageAnalysisDdbBucket",
+      "UsageAnalysisQueryResultBucket",
+      "WebSocketLargePayloadSupportBucket",
+      "BotStoreBucket",
+    ],
+    "AWS::Cognito::UserPool": ["AuthUserPool"],
+  };
+
+  const expectRetained = (template: Template, type: string, prefix: string) => {
+    const found = Object.entries(template.findResources(type)).filter(([id]) =>
+      new RegExp(`^${prefix}[0-9A-F]{8}$`).test(id)
+    );
+    expect(found).toHaveLength(1);
+    const [, resource] = found[0];
+    expect(resource.DeletionPolicy).toBe("Retain");
+    expect(resource.UpdateReplacePolicy).toBe("Retain");
+  };
+
+  const autoDeleteTargets = (template: Template): string[] =>
+    Object.values(template.findResources("Custom::S3AutoDeleteObjects")).map(
+      (r: any) => JSON.stringify(r.Properties.BucketName)
+    );
+
+  test("user data tables, buckets and user pool are retained", () => {
+    const { region, chat } = buildChatStacks("chat.example.com");
+    for (const [type, prefixes] of Object.entries(USER_DATA_RESOURCES)) {
+      for (const prefix of prefixes) expectRetained(chat, type, prefix);
+    }
+    expectRetained(region, "AWS::S3::Bucket", "useast1DocumentBucket");
+  });
+
+  test("no auto-delete custom resource targets a user data bucket", () => {
+    const { region, chat } = buildChatStacks("chat.example.com");
+    const userBuckets = [
+      ...USER_DATA_RESOURCES["AWS::S3::Bucket"],
+      "useast1DocumentBucket",
+    ];
+    for (const target of [...autoDeleteTargets(chat), ...autoDeleteTargets(region)]) {
+      for (const bucket of userBuckets) {
+        expect(target).not.toContain(bucket);
+      }
+    }
+    // The document bucket must not carry the tag the auto-delete handler checks.
+    region.hasResourceProperties("AWS::S3::Bucket", {
+      Tags: Match.absent(),
+      CorsConfiguration: Match.anyValue(),
+    });
+  });
+
+  const documentCorsOrigins = (region: Template): string[] => {
+    const buckets = Object.values(
+      region.findResources("AWS::S3::Bucket", {
+        Properties: { CorsConfiguration: Match.anyValue() },
+      })
+    );
+    expect(buckets).toHaveLength(1);
+    const rules = (buckets[0] as any).Properties.CorsConfiguration.CorsRules;
+    return rules.flatMap((r: any) => r.AllowedOrigins);
+  };
+
+  test("document bucket CORS allows only the app domain in production", () => {
+    const { region } = buildChatStacks("chat.example.com");
+    expect(documentCorsOrigins(region)).toEqual(["https://chat.example.com"]);
+  });
+
+  test("document bucket CORS allows localhost only without a custom domain", () => {
+    const { region } = buildChatStacks(undefined);
+    const origins = documentCorsOrigins(region);
+    expect(origins).toEqual(["http://localhost:5173"]);
+    expect(origins).not.toContain("*");
+  });
+
+  test("shared knowledge base temp bucket is retained without auto-delete", () => {
+    // Skip asset bundling, and the image build VectorIndex runs eagerly, so
+    // this test needs no Docker. Only the template shape is asserted.
+    const app = new cdk.App({ context: { "aws:cdk:bundling-stacks": [] } });
+    const buildSpy = jest
+      .spyOn(cdk.DockerImage, "fromBuild")
+      .mockReturnValue({
+        cp: (_imagePath: string, outputPath?: string) => {
+          const dir = outputPath ?? fs.mkdtempSync(path.join(os.tmpdir(), "kb-"));
+          fs.mkdirSync(dir, { recursive: true });
+          return dir;
+        },
+      } as unknown as cdk.DockerImage);
+    let stack: BedrockSharedKnowledgeBasesStack;
+    try {
+      stack = new BedrockSharedKnowledgeBasesStack(app, "SharedKbStack", {
+      documentBucketName: "test-document-bucket-name",
+      knowledgeBases: [
+        {
+          knowledgeBaseHash: "abc123",
+          embeddingsModel: getEmbeddingModel("titan_v2"),
+          chunkingStrategy: getChunkingStrategy("fixed_size", "titan_v2"),
+        },
+      ],
+      });
+    } finally {
+      buildSpy.mockRestore();
+    }
+    const template = Template.fromStack(stack);
+    const temp = Object.entries(template.findResources("AWS::S3::Bucket")).filter(
+      ([id]) => id.includes("TempBucket")
+    );
+    expect(temp).toHaveLength(1);
+    expect(temp[0][1].DeletionPolicy).toBe("Retain");
+    expect(temp[0][1].UpdateReplacePolicy).toBe("Retain");
+    template.resourceCountIs("Custom::S3AutoDeleteObjects", 0);
   });
 });

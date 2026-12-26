@@ -90,8 +90,7 @@ export class Frontend extends Construct {
       encryption: BucketEncryption.S3_MANAGED,
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       enforceSSL: true,
-      removalPolicy: RemovalPolicy.DESTROY,
-      autoDeleteObjects: true,
+      removalPolicy: RemovalPolicy.RETAIN,
       serverAccessLogsBucket: props.accessLogBucket,
       serverAccessLogsPrefix: "DownloadsBucket",
     });

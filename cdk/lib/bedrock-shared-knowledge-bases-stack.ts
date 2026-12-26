@@ -117,8 +117,7 @@ class SharedKnowledgeBase extends Construct {
 
     const tempBucket = new s3.Bucket(this, 'TempBucket', {
       enforceSSL: true,
-      autoDeleteObjects: true,
-      removalPolicy: RemovalPolicy.DESTROY,
+      removalPolicy: RemovalPolicy.RETAIN,
     });
     const transformationFunction = new lambdaNodeJs.NodejsFunction(this, 'TransformationFunction', {
       entry: path.resolve(__dirname, '../lambda/knowledge-base-custom-transformation/index.ts'),
