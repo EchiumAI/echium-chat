@@ -30,7 +30,7 @@ export class Database extends Construct {
       // SK: ConversationId
       sortKey: { name: "SK", type: AttributeType.STRING },
       billingMode: BillingMode.PAY_PER_REQUEST,
-      removalPolicy: RemovalPolicy.DESTROY,
+      removalPolicy: RemovalPolicy.RETAIN,
       stream: StreamViewType.NEW_IMAGE,
       pointInTimeRecovery: props?.pointInTimeRecovery,
       encryption: TableEncryption.AWS_MANAGED,
@@ -48,7 +48,7 @@ export class Database extends Construct {
       // SK: ItemType
       sortKey: { name: "SK", type: AttributeType.STRING },
       billingMode: BillingMode.PAY_PER_REQUEST,
-      removalPolicy: RemovalPolicy.DESTROY,
+      removalPolicy: RemovalPolicy.RETAIN,
       stream: StreamViewType.NEW_IMAGE,
       // Need to enable PITR for bot table for Zero-ETL pipeline
       pointInTimeRecovery: true,
@@ -101,7 +101,7 @@ export class Database extends Construct {
       partitionKey: { name: "ConnectionId", type: AttributeType.STRING },
       sortKey: { name: "MessagePartId", type: AttributeType.NUMBER },
       billingMode: BillingMode.PAY_PER_REQUEST,
-      removalPolicy: RemovalPolicy.DESTROY,
+      removalPolicy: RemovalPolicy.RETAIN,
       timeToLiveAttribute: "expire",
     });
 
@@ -116,7 +116,7 @@ export class Database extends Construct {
       partitionKey: { name: "PK", type: AttributeType.STRING },
       sortKey: { name: "SK", type: AttributeType.STRING },
       billingMode: BillingMode.PAY_PER_REQUEST,
-      removalPolicy: RemovalPolicy.DESTROY,
+      removalPolicy: RemovalPolicy.RETAIN,
       encryption: TableEncryption.AWS_MANAGED,
       pointInTimeRecovery: true,
     });

@@ -43,9 +43,8 @@ export class UsageAnalysis extends Construct {
       encryption: s3.BucketEncryption.S3_MANAGED,
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       enforceSSL: true,
-      removalPolicy: RemovalPolicy.DESTROY,
+      removalPolicy: RemovalPolicy.RETAIN,
       objectOwnership: s3.ObjectOwnership.OBJECT_WRITER,
-      autoDeleteObjects: true,
       serverAccessLogsBucket: props.accessLogBucket,
       serverAccessLogsPrefix: "DdbBucket",
     });
@@ -55,9 +54,8 @@ export class UsageAnalysis extends Construct {
       encryption: s3.BucketEncryption.S3_MANAGED,
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       enforceSSL: true,
-      removalPolicy: RemovalPolicy.DESTROY,
+      removalPolicy: RemovalPolicy.RETAIN,
       objectOwnership: s3.ObjectOwnership.OBJECT_WRITER,
-      autoDeleteObjects: true,
       serverAccessLogsBucket: props.accessLogBucket,
       serverAccessLogsPrefix: "QueryResultBucket",
     });

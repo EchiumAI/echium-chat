@@ -6,7 +6,6 @@ import {
   HttpMethods,
   ObjectOwnership,
 } from "aws-cdk-lib/aws-s3";
-import { Distribution } from "aws-cdk-lib/aws-cloudfront";
 import { Construct } from "constructs";
 import { Auth } from "./constructs/auth";
 import { Api } from "./constructs/api";
@@ -196,9 +195,8 @@ export class BedrockChatStack extends cdk.Stack {
       encryption: BucketEncryption.S3_MANAGED,
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       enforceSSL: true,
-      removalPolicy: RemovalPolicy.DESTROY,
+      removalPolicy: RemovalPolicy.RETAIN,
       objectOwnership: ObjectOwnership.OBJECT_WRITER,
-      autoDeleteObjects: true,
       serverAccessLogsBucket: accessLogBucket,
       serverAccessLogsPrefix: "LargeMessageBucket",
     });
@@ -316,15 +314,23 @@ export class BedrockChatStack extends cdk.Stack {
       idp,
     });
 
-    const cloudFrontWebDistribution = frontend.cloudFrontWebDistribution.node
-      .defaultChild as Distribution;
+    // Browser uploads go straight to the bucket with presigned PUT URLs, so
+    // only the app's own origin may make them. The mobile apps load
+    // alternateDomainName (capacitor.config.ts), so they use that origin too.
+    // A deploy with no custom domain is a dev deploy and gets the Vite dev
+    // server origin instead.
+    // shortcut: the CloudFront default domain is not listed, because the
+    // bucket lives in BedrockRegionResourcesStack and referencing this
+    // stack's distribution from there is a dependency cycle (the old entry
+    // here cast CfnDistribution to Distribution and synthesized as
+    // "https://undefined"). Upgrade by moving the CORS rule into a stack that
+    // can see both, if uploads from the *.cloudfront.net URL are ever needed.
+    const documentUploadOrigins = props.alternateDomainName
+      ? [`https://${props.alternateDomainName}`]
+      : ["http://localhost:5173"];
     props.documentBucket.addCorsRule({
       allowedMethods: [HttpMethods.PUT],
-      allowedOrigins: [
-        `https://${cloudFrontWebDistribution.distributionDomainName}`, // frontend.getOrigin() is cyclic reference
-        "http://localhost:5173",
-        "*",
-      ],
+      allowedOrigins: documentUploadOrigins,
       allowedHeaders: ["*"],
       maxAge: 3000,
     });

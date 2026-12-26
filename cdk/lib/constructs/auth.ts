@@ -121,7 +121,7 @@ export class Auth extends Construct {
   </body>
 </html>`,
       },
-      removalPolicy: RemovalPolicy.DESTROY,
+      removalPolicy: RemovalPolicy.RETAIN,
     });
 
     const clientProps = (() => {
